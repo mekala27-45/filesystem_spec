@@ -26,6 +26,9 @@ Enhancements
 
 Fixes
 
+- Match leading-slash patterns such as ``/*.txt`` and ``/**/*.txt`` in
+  ``DirFileSystem.glob`` and ``expand_path`` (#2650).
+
 - Honor encoding, error handling and newline options in cached batch text reads,
   closing earlier readers if opening the batch fails.
 

@@ -730,6 +730,44 @@ def test_glob(dirfs):
     dirfs.fs.glob.assert_called_once_with(f"{PATH}/*", **KWARGS)
 
 
+@pytest.mark.parametrize(
+    "pattern, expected",
+    [
+        ("/*.txt", ["top.txt"]),
+        ("/**/*.txt", ["sub/file.txt", "top.txt"]),
+        ("dir:///[t]op.txt", ["top.txt"]),
+    ],
+)
+def test_glob_leading_slash(pathlike_dirfs, pattern, expected):
+    fs = pathlike_dirfs
+    fs.mkdir("sub")
+    fs.pipe({"top.txt": b"top", "sub/file.txt": b"nested", "other.csv": b""})
+
+    assert fs.glob(pattern) == expected
+    assert fs.expand_path([pattern]) == expected
+
+
+@pytest.mark.asyncio
+async def test_async_glob_leading_slash(m):
+    m.pipe({"/root/file.txt": b"data", "/other/file.txt": b"other"})
+    fs = AsyncFileSystemWrapper(m, asynchronous=True)
+    dirfs = DirFileSystem("/root", fs, asynchronous=True)
+
+    details = await dirfs._glob("/*.txt", detail=True)
+    assert list(details) == ["file.txt"]
+    assert details["file.txt"]["name"] == "file.txt"
+    assert await dirfs._expand_path("/*.txt") == ["file.txt"]
+
+
+def test_expand_path_preserves_literal_leading_slash(m):
+    m.pipe({"/root//file": b"literal", "/root//[a]": b"brackets"})
+    fs = DirFileSystem("/root", m)
+
+    assert fs.expand_path(["/file"]) == ["/file"]
+    assert fs.expand_path(["/[a]"], assume_literal=True) == ["/[a]"]
+    assert fs.expand_path(["/[a]"], False, None, True) == ["/[a]"]
+
+
 def test_glob_with_protocol(dirfs):
     dirfs.fs.glob.return_value = [f"{PATH}/one", f"{PATH}/two"]
     assert dirfs.glob("dir://*", **KWARGS) == ["one", "two"]

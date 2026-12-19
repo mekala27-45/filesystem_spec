@@ -1,3 +1,5 @@
+from glob import has_magic
+
 from .. import filesystem
 from ..asyn import AsyncFileSystem
 from ..utils import _escapes_root, stringify_path
@@ -70,7 +72,7 @@ class DirFileSystem(AsyncFileSystem, ChainedFileSystem):
         self.async_impl = fs.async_impl
         self._guard_dotdot = _resolves_dotdot(fs)
 
-    def _join(self, path):
+    def _join(self, path, *, pattern=False):
         path = stringify_path(path)
         if isinstance(path, str):
             if not self.path:
@@ -86,13 +88,16 @@ class DirFileSystem(AsyncFileSystem, ChainedFileSystem):
                 raise ValueError(
                     f"path {path!r} escapes the {self.path!r} root of the filesystem"
                 )
+            if pattern and has_magic(path):
+                # A second separator before a wildcard can prevent any matches.
+                path = path.removeprefix(self.fs.sep)
             joined = self.fs.sep.join((self.path, path))
             if suffix and not joined.endswith("/"):
                 joined += "/"
             return joined
         if isinstance(path, dict):
             return {self._join(_path): value for _path, value in path.items()}
-        return [self._join(_path) for _path in path]
+        return [self._join(_path, pattern=pattern) for _path in path]
 
     def _relpath(self, path):
         if isinstance(path, str):
@@ -383,14 +388,14 @@ class DirFileSystem(AsyncFileSystem, ChainedFileSystem):
 
     async def _glob(self, path, **kwargs):
         detail = kwargs.get("detail", False)
-        ret = await self.fs._glob(self._join(path), **kwargs)
+        ret = await self.fs._glob(self._join(path, pattern=True), **kwargs)
         if detail:
             return self._relpath_detail(ret)
         return self._relpath(ret)
 
     def glob(self, path, **kwargs):
         detail = kwargs.get("detail", False)
-        ret = self.fs.glob(self._join(path), **kwargs)
+        ret = self.fs.glob(self._join(path, pattern=True), **kwargs)
         if detail:
             return self._relpath_detail(ret)
         return self._relpath(ret)
@@ -425,13 +430,18 @@ class DirFileSystem(AsyncFileSystem, ChainedFileSystem):
             return self._relpath_detail(ret)
         return self._relpath(ret)
 
+    def _join_for_expansion(self, path, args, kwargs):
+        # expand_path(path, recursive, maxdepth, assume_literal, ...)
+        literal = args[2] if len(args) > 2 else kwargs.get("assume_literal", False)
+        return self._join(path, pattern=not literal)
+
     async def _expand_path(self, path, *args, **kwargs):
-        return self._relpath(
-            await self.fs._expand_path(self._join(path), *args, **kwargs)
-        )
+        path = self._join_for_expansion(path, args, kwargs)
+        return self._relpath(await self.fs._expand_path(path, *args, **kwargs))
 
     def expand_path(self, path, *args, **kwargs):
-        return self._relpath(self.fs.expand_path(self._join(path), *args, **kwargs))
+        path = self._join_for_expansion(path, args, kwargs)
+        return self._relpath(self.fs.expand_path(path, *args, **kwargs))
 
     async def _mkdir(self, path, *args, **kwargs):
         return await self.fs._mkdir(self._join(path), *args, **kwargs)
